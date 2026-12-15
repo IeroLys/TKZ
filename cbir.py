@@ -17,33 +17,19 @@ from typing import List, Tuple, Dict
 
 def extract_color_histogram(image: np.ndarray, bins: int = 16,
                             color_space: str = 'hsv') -> np.ndarray:
-    """
-    Извлекает цветовую гистограмму из изображения.
-    
-    Args:
-        image: Входное изображение (BGR формат OpenCV)
-        bins: Количество бинов на каждый канал
-        color_space: 'hsv' или 'rgb'
-    
-    Returns:
-        Нормализованный вектор признаков (1D numpy array)
-    """
     if color_space == 'hsv':
         image = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-        # Диапазоны HSV: H(0-180), S(0-256), V(0-256)
-        ranges = [(0, 180), (0, 256), (0, 256)]
+        # плоский список границ: H(0-180), S(0-256), V(0-256)
+        ranges = [0, 180, 0, 256, 0, 256]
     else:  # rgb
-        ranges = [(0, 256), (0, 256), (0, 256)]
-    
-    # Вычисляем 3D гистограмму
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        ranges = [0, 256, 0, 256, 0, 256]
+
     hist = cv2.calcHist([image], [0, 1, 2], None,
                         [bins, bins, bins],
-                        [ranges[0], ranges[1], ranges[2]])
-    
-    # Нормализуем гистограмму (чтобы не зависеть от размера изображения)
+                        ranges)          # ← плоский список, не список кортежей
+
     cv2.normalize(hist, hist)
-    
-    # Возвращаем плоский вектор
     return hist.flatten()
 
 
@@ -230,7 +216,7 @@ def compare_metrics(engine: CBIREngine, query_image: np.ndarray, top_n: int = 5)
 
 def main():
     # Путь к датасету изображений
-    DATASET_PATH = 'dataset'  # Создайте папку и положите туда картинки
+    DATASET_PATH = 'dataset/jpg'  # Создайте папку и положите туда картинки
     
     # Проверяем, существует ли датасет
     if not os.path.exists(DATASET_PATH):
