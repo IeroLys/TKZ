@@ -291,7 +291,7 @@ def main():
     # Проверяем, существуют ли файлы
     if not os.path.exists(IMAGE1_PATH) or not os.path.exists(IMAGE2_PATH):
         print(f"[!] Файлы {IMAGE1_PATH} и {IMAGE2_PATH} не найдены.")
-        print("[!] Скопируйте два изображения в папку dataset/ с именами image1.jpg и image2.jpg")
+        print("[!] Скопируйте два изображения в папку sift_images/ с именами house1.jpg и house2.jpg")
         print("[!] Или измените пути в коде.")
         
         # Если файлов нет, берем первые два из датасета
