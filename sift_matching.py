@@ -285,8 +285,8 @@ def compare_sift_orb(image1: np.ndarray, image2: np.ndarray, save_path: str = No
 def main():
     # Пути к двум изображениям для сопоставления
     # Можно использовать два фото одного цветка из датасета
-    IMAGE1_PATH = 'dataset/image1.jpg'
-    IMAGE2_PATH = 'dataset/image2.jpg'
+    IMAGE1_PATH = 'sift_images/house1.jpg'
+    IMAGE2_PATH = 'sift_images/house2.jpg'
     
     # Проверяем, существуют ли файлы
     if not os.path.exists(IMAGE1_PATH) or not os.path.exists(IMAGE2_PATH):
