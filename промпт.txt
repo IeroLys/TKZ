@@ -1,0 +1,1065 @@
+Вот задание:
+На 2 человека выбрать тему. На выходе у вас получается работающая
+программа + отчет по проекту.
+Отчет по проекту работе включает в себя:
+- Цель работы;
+- Описание алгоритма работы программы;
+- Результаты выполнения программы;
+- Выборочный листинг кода (не более 0,5 страницы) с необходимыми
+комментариями;
+- Выводы о проделанной работе с описанием вклада каждого участника.
+
+Наши темы:
+21. Базовые задачи и алгоритмы (выбрать 3 из 5 на выбор)
+• Сравнение методов сегментации изображений (пороговая, кластеризация,
+морфологические методы).
+• Алгоритм поиска изображений по содержанию (Content-Based Image Retrieval, CBIR).
+• Сравнение эффективности различных дескрипторов (SIFT, SURF) для задачи
+сопоставления изображений
+
+Вот коды программ
+
+cbir.py
+"""
+CBIR - Content-Based Image Retrieval
+Поиск изображений по содержимому на основе цветовых гистограмм.
+"""
+
+import os
+import glob
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+from typing import List, Tuple, Dict
+
+
+# ============================================================================
+# БЛОК 1: Извлечение признаков (отвечает Студент А)
+# ============================================================================
+
+def extract_color_histogram(image: np.ndarray, bins: int = 16,
+                            color_space: str = 'hsv') -> np.ndarray:
+    if color_space == 'hsv':
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+        # плоский список границ: H(0-180), S(0-256), V(0-256)
+        ranges = [0, 180, 0, 256, 0, 256]
+    else:  # rgb
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        ranges = [0, 256, 0, 256, 0, 256]
+
+    hist = cv2.calcHist([image], [0, 1, 2], None,
+                        [bins, bins, bins],
+                        ranges)          # ← плоский список, не список кортежей
+
+    cv2.normalize(hist, hist)
+    return hist.flatten()
+
+
+# ============================================================================
+# БЛОК 2: Метрики расстояния (отвечает Студент Б)
+# ============================================================================
+
+def chi_square_distance(hist1: np.ndarray, hist2: np.ndarray) -> float:
+    """Метрика Хи-квадрат. Меньше значение = больше сходство."""
+    return 0.5 * np.sum(((hist1 - hist2) ** 2) / (hist1 + hist2 + 1e-10))
+
+
+def correlation_distance(hist1: np.ndarray, hist2: np.ndarray) -> float:
+    """Корреляция. Больше значение = больше сходство. Возвращаем 1 - corr для единообразия."""
+    corr = np.corrcoef(hist1, hist2)[0, 1]
+    return 1.0 - corr
+
+
+def intersection_distance(hist1: np.ndarray, hist2: np.ndarray) -> float:
+    """Пересечение гистограмм. Больше значение = больше сходство."""
+    inter = np.minimum(hist1, hist2).sum()
+    # Возвращаем "расстояние": 1 - нормализованное пересечение
+    return 1.0 - inter / (np.sum(hist1) + 1e-10)
+
+
+# Словарь доступных метрик
+METRICS = {
+    'chi_square': chi_square_distance,
+    'correlation': correlation_distance,
+    'intersection': intersection_distance,
+}
+
+
+# ============================================================================
+# БЛОК 3: Основной класс CBIR (совместная работа)
+# ============================================================================
+
+class CBIREngine:
+    """Движок поиска изображений по содержимому."""
+    
+    def __init__(self, bins: int = 16, color_space: str = 'hsv'):
+        self.bins = bins
+        self.color_space = color_space
+        self.index: Dict[str, np.ndarray] = {}  # {путь: вектор признаков}
+    
+    def build_index(self, dataset_path: str, extensions: Tuple[str, ...] = ('*.jpg', '*.png', '*.jpeg')):
+        """
+        Строит индекс по всем изображениям в папке.
+        """
+        self.index = {}
+        files = []
+        for ext in extensions:
+            files.extend(glob.glob(os.path.join(dataset_path, '**', ext), recursive=True))
+        
+        print(f"[CBIR] Найдено изображений: {len(files)}")
+        
+        for i, path in enumerate(files):
+            img = cv2.imread(path)
+            if img is None:
+                print(f"[CBIR] Не удалось прочитать: {path}")
+                continue
+            
+            features = extract_color_histogram(img, self.bins, self.color_space)
+            self.index[path] = features
+            
+            if (i + 1) % 50 == 0:
+                print(f"[CBIR] Обработано: {i + 1}/{len(files)}")
+        
+        print(f"[CBIR] Индекс построен. Размер: {len(self.index)} изображений.")
+    
+    def search(self, query_image: np.ndarray, top_n: int = 5,
+               metric_name: str = 'chi_square') -> List[Tuple[str, float]]:
+        """
+        Ищет top_n наиболее похожих изображений.
+        
+        Returns:
+            Список пар (путь_к_файлу, расстояние)
+        """
+        if metric_name not in METRICS:
+            raise ValueError(f"Неизвестная метрика: {metric_name}")
+        
+        metric_fn = METRICS[metric_name]
+        query_features = extract_color_histogram(query_image, self.bins, self.color_space)
+        
+        # Считаем расстояния до всех изображений в базе
+        distances = []
+        for path, features in self.index.items():
+            dist = metric_fn(query_features, features)
+            distances.append((path, dist))
+        
+        # Сортируем по возрастанию расстояния (меньше = лучше)
+        distances.sort(key=lambda x: x[1])
+        
+        return distances[:top_n]
+
+
+# ============================================================================
+# БЛОК 4: Визуализация (отвечает Студент Б)
+# ============================================================================
+
+def visualize_search_results(query_image: np.ndarray,
+                             results: List[Tuple[str, float]],
+                             metric_name: str,
+                             save_path: str = None):
+    """
+    Визуализирует запрос и топ-N найденных изображений.
+    """
+    n_results = len(results)
+    fig, axes = plt.subplots(2, n_results + 1, figsize=(15, 6))
+    
+    # Запрос
+    axes[0, 0].imshow(cv2.cvtColor(query_image, cv2.COLOR_BGR2RGB))
+    axes[0, 0].set_title('Запрос', fontsize=12, fontweight='bold')
+    axes[0, 0].axis('off')
+    axes[1, 0].axis('off')
+    
+    # Результаты
+    for i, (path, dist) in enumerate(results):
+        img = cv2.imread(path)
+        if img is None:
+            continue
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        
+        axes[0, i + 1].imshow(img)
+        axes[0, i + 1].set_title(f'#{i+1}', fontsize=11)
+        axes[0, i + 1].axis('off')
+        
+        axes[1, i + 1].text(0.5, 0.5, f'dist = {dist:.4f}',
+                            ha='center', va='center', fontsize=11,
+                            transform=axes[1, i + 1].transAxes)
+        axes[1, i + 1].axis('off')
+    
+    fig.suptitle(f'CBIR Results (metric: {metric_name})', fontsize=14, fontweight='bold')
+    plt.tight_layout()
+    
+    if save_path:
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+        print(f"[CBIR] Результат сохранен: {save_path}")
+    
+    plt.show()
+
+
+# ============================================================================
+# БЛОК 5: Сравнение метрик (отвечает Студент А)
+# ============================================================================
+
+def compare_metrics(engine: CBIREngine, query_image: np.ndarray, top_n: int = 5):
+    """Сравнивает результаты поиска для разных метрик."""
+    fig, axes = plt.subplots(len(METRICS), top_n + 1,
+                             figsize=(15, 4 * len(METRICS)))
+    
+    # Запрос
+    query_rgb = cv2.cvtColor(query_image, cv2.COLOR_BGR2RGB)
+    for row in range(len(METRICS)):
+        axes[row, 0].imshow(query_rgb)
+        axes[row, 0].set_title('Запрос', fontweight='bold')
+        axes[row, 0].axis('off')
+    
+    # Для каждой метрики
+    for row, metric_name in enumerate(METRICS.keys()):
+        results = engine.search(query_image, top_n=top_n, metric_name=metric_name)
+        
+        for col, (path, dist) in enumerate(results):
+            img = cv2.imread(path)
+            if img is None:
+                continue
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            
+            axes[row, col + 1].imshow(img)
+            axes[row, col + 1].set_title(f'd={dist:.3f}', fontsize=10)
+            axes[row, col + 1].axis('off')
+        
+        axes[row, 0].set_ylabel(metric_name, fontsize=12, rotation=90, labelpad=20)
+    
+    plt.suptitle('Сравнение метрик расстояния', fontsize=14, fontweight='bold')
+    plt.tight_layout()
+    plt.savefig('metrics_comparison.png', dpi=150, bbox_inches='tight')
+    plt.show()
+
+
+# ============================================================================
+# БЛОК 6: Запуск (демонстрация)
+# ============================================================================
+
+def main():
+    # Путь к датасету изображений
+    DATASET_PATH = 'dataset'  # Создайте папку и положите туда картинки
+    
+    # Проверяем, существует ли датасет
+    if not os.path.exists(DATASET_PATH):
+        print(f"[!] Создайте папку '{DATASET_PATH}' и положите туда изображения.")
+        print("[!] Для теста можно скачать Caltech-101 или Oxford Flowers.")
+        return
+    
+    # 1. Создаем движок и строим индекс
+    engine = CBIREngine(bins=16, color_space='hsv')
+    engine.build_index(DATASET_PATH)
+    
+    if len(engine.index) == 0:
+        print("[!] Датасет пуст.")
+        return
+    
+    # 2. Берем случайное изображение как запрос
+    query_path = list(engine.index.keys())[0]
+    query_image = cv2.imread(query_path)
+    print(f"\n[CBIR] Запрос: {query_path}")
+    
+    # 3. Поиск с одной метрикой
+    results = engine.search(query_image, top_n=5, metric_name='chi_square')
+    print("\n[CBIR] Топ-5 результатов (chi_square):")
+    for i, (path, dist) in enumerate(results):
+        print(f"  {i+1}. {os.path.basename(path)} | dist={dist:.4f}")
+    
+    # 4. Визуализация
+    visualize_search_results(query_image, results, 'chi_square',
+                             save_path='cbir_result.png')
+    
+    # 5. Сравнение всех метрик
+    compare_metrics(engine, query_image, top_n=5)
+
+
+if __name__ == '__main__':
+    main()
+	
+	
+segmentation.py
+"""
+Сравнение методов сегментации изображений.
+Методы: пороговая (Отсу), кластеризация (K-Means), морфологические операции.
+"""
+
+import os
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+from typing import Tuple, List
+
+
+# ============================================================================
+# БЛОК 1: Пороговая сегментация (отвечает Студент А)
+# ============================================================================
+
+def threshold_otsu(image: np.ndarray) -> np.ndarray:
+    """
+    Пороговая сегментация методом Отсу.
+    Автоматически подбирает оптимальный порог для бинаризации.
+    """
+    # Переводим в оттенки серого
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    
+    # Применяем размытие для уменьшения шума
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    
+    # Метод Отсу автоматически находит порог
+    _, binary = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    
+    return binary
+
+
+def threshold_adaptive(image: np.ndarray, block_size: int = 15) -> np.ndarray:
+    """
+    Адаптивная пороговая сегментация.
+    Порог вычисляется локально для каждого пикселя.
+    """
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    
+    # Адаптивный порог (среднее значение в окрестности)
+    binary = cv2.adaptiveThreshold(
+        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV, block_size, 2
+    )
+    
+    return binary
+
+
+# ============================================================================
+# БЛОК 2: Кластеризация K-Means (отвечает Студент Б)
+# ============================================================================
+
+def kmeans_segmentation(image: np.ndarray, k: int = 3) -> np.ndarray:
+    """
+    Сегментация с помощью кластеризации K-Means в цветовом пространстве.
+    """
+    # Переводим в RGB для более естественной кластеризации
+    img_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    
+    # Изменяем форму изображения для кластеризации
+    pixel_values = img_rgb.reshape((-1, 3))
+    pixel_values = np.float32(pixel_values)
+    
+    # Параметры K-Means
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 0.2)
+    
+    # Применяем K-Means
+    _, labels, centers = cv2.kmeans(
+        pixel_values, k, None, criteria, 10, cv2.KMEANS_RANDOM_CENTERS
+    )
+    
+    # Преобразуем центры кластеров в uint8
+    centers = np.uint8(centers)
+    
+    # Создаем сегментированное изображение
+    segmented = centers[labels.flatten()]
+    segmented = segmented.reshape(img_rgb.shape)
+    
+    # Переводим обратно в BGR
+    segmented_bgr = cv2.cvtColor(segmented, cv2.COLOR_RGB2BGR)
+    
+    return segmented_bgr
+
+
+def kmeans_binary_mask(image: np.ndarray, k: int = 3, target_cluster: int = 0) -> np.ndarray:
+    """
+    Создает бинарную маску для конкретного кластера (например, цветок).
+    """
+    img_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    pixel_values = img_rgb.reshape((-1, 3))
+    pixel_values = np.float32(pixel_values)
+    
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 0.2)
+    _, labels, centers = cv2.kmeans(
+        pixel_values, k, None, criteria, 10, cv2.KMEANS_RANDOM_CENTERS
+    )
+    
+    # Создаем маску для выбранного кластера
+    mask = (labels.flatten() == target_cluster).astype(np.uint8) * 255
+    mask = mask.reshape(image.shape[:2])
+    
+    return mask
+
+
+# ============================================================================
+# БЛОК 3: Морфологические операции (отвечает Студент А)
+# ============================================================================
+
+def morphological_operations(binary_mask: np.ndarray, operation: str = 'closing',
+                            kernel_size: int = 5) -> np.ndarray:
+    """
+    Применяет морфологические операции для очистки маски.
+    
+    Args:
+        binary_mask: Бинарное изображение
+        operation: 'erosion', 'dilation', 'opening', 'closing'
+        kernel_size: Размер ядра
+    """
+    kernel = np.ones((kernel_size, kernel_size), np.uint8)
+    
+    if operation == 'erosion':
+        result = cv2.erode(binary_mask, kernel, iterations=1)
+    elif operation == 'dilation':
+        result = cv2.dilate(binary_mask, kernel, iterations=1)
+    elif operation == 'opening':
+        # Эрозия, затем дилатация (убирает мелкие объекты)
+        result = cv2.morphologyEx(binary_mask, cv2.MORPH_OPEN, kernel)
+    elif operation == 'closing':
+        # Дилатация, затем эрозия (заполняет дыры)
+        result = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, kernel)
+    else:
+        raise ValueError(f"Неизвестная операция: {operation}")
+    
+    return result
+
+
+# ============================================================================
+# БЛОК 4: Комбинированная сегментация (совместная работа)
+# ============================================================================
+
+def combined_segmentation(image: np.ndarray, k: int = 3) -> np.ndarray:
+    """
+    Комбинированный метод: K-Means + морфологические операции.
+    """
+    # Шаг 1: K-Means сегментация
+    segmented = kmeans_segmentation(image, k)
+    
+    # Шаг 2: Переводим в оттенки серого и применяем порог Отсу
+    gray = cv2.cvtColor(segmented, cv2.COLOR_BGR2GRAY)
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    
+    # Шаг 3: Морфологическое закрытие (заполняем дыры)
+    cleaned = morphological_operations(binary, 'closing', kernel_size=7)
+    
+    # Шаг 4: Морфологическое открытие (убираем шум)
+    final = morphological_operations(cleaned, 'opening', kernel_size=3)
+    
+    return final
+
+
+# ============================================================================
+# БЛОК 5: Визуализация (отвечает Студент Б)
+# ============================================================================
+
+def visualize_segmentation(image: np.ndarray, save_path: str = None):
+    """
+    Визуализирует все методы сегментации для одного изображения.
+    """
+    # Применяем все методы
+    otsu = threshold_otsu(image)
+    adaptive = threshold_adaptive(image)
+    kmeans = kmeans_segmentation(image, k=3)
+    combined = combined_segmentation(image, k=3)
+    
+    # Создаем фигуру
+    fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+    
+    # Оригинальное изображение
+    img_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    axes[0, 0].imshow(img_rgb)
+    axes[0, 0].set_title('Оригинал', fontsize=12, fontweight='bold')
+    axes[0, 0].axis('off')
+    
+    # Метод Отсу
+    axes[0, 1].imshow(otsu, cmap='gray')
+    axes[0, 1].set_title('Пороговая (Отсу)', fontsize=12)
+    axes[0, 1].axis('off')
+    
+    # Адаптивный порог
+    axes[0, 2].imshow(adaptive, cmap='gray')
+    axes[0, 2].set_title('Адаптивный порог', fontsize=12)
+    axes[0, 2].axis('off')
+    
+    # K-Means
+    kmeans_rgb = cv2.cvtColor(kmeans, cv2.COLOR_BGR2RGB)
+    axes[1, 0].imshow(kmeans_rgb)
+    axes[1, 0].set_title('K-Means (k=3)', fontsize=12)
+    axes[1, 0].axis('off')
+    
+    # Комбинированный метод
+    axes[1, 1].imshow(combined, cmap='gray')
+    axes[1, 1].set_title('K-Means + Морфология', fontsize=12)
+    axes[1, 1].axis('off')
+    
+    # Пустой subplot
+    axes[1, 2].axis('off')
+    axes[1, 2].text(0.5, 0.5, 
+                    'Морфологические операции:\n'
+                    '• Erosion (сужение)\n'
+                    '• Dilation (расширение)\n'
+                    '• Opening (открытие)\n'
+                    '• Closing (закрытие)',
+                    ha='center', va='center', fontsize=10,
+                    transform=axes[1, 2].transAxes,
+                    bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+    
+    plt.suptitle('Сравнение методов сегментации', fontsize=14, fontweight='bold')
+    plt.tight_layout()
+    
+    if save_path:
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+        print(f"[Segmentation] Результат сохранен: {save_path}")
+    
+    plt.show()
+
+
+def visualize_morphological_steps(binary_mask: np.ndarray, save_path: str = None):
+    """
+    Показывает пошаговое применение морфологических операций.
+    """
+    erosion = morphological_operations(binary_mask, 'erosion', 5)
+    dilation = morphological_operations(binary_mask, 'dilation', 5)
+    opening = morphological_operations(binary_mask, 'opening', 5)
+    closing = morphological_operations(binary_mask, 'closing', 5)
+    
+    fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+    
+    axes[0, 0].imshow(binary_mask, cmap='gray')
+    axes[0, 0].set_title('Исходная маска', fontsize=12, fontweight='bold')
+    axes[0, 0].axis('off')
+    
+    axes[0, 1].imshow(erosion, cmap='gray')
+    axes[0, 1].set_title('Erosion (сужение)', fontsize=12)
+    axes[0, 1].axis('off')
+    
+    axes[0, 2].imshow(dilation, cmap='gray')
+    axes[0, 2].set_title('Dilation (расширение)', fontsize=12)
+    axes[0, 2].axis('off')
+    
+    axes[1, 0].imshow(opening, cmap='gray')
+    axes[1, 0].set_title('Opening (открытие)', fontsize=12)
+    axes[1, 0].axis('off')
+    
+    axes[1, 1].imshow(closing, cmap='gray')
+    axes[1, 1].set_title('Closing (закрытие)', fontsize=12)
+    axes[1, 1].axis('off')
+    
+    axes[1, 2].axis('off')
+    axes[1, 2].text(0.5, 0.5,
+                    'Opening = Erosion → Dilation\n'
+                    '(убирает мелкие объекты)\n\n'
+                    'Closing = Dilation → Erosion\n'
+                    '(заполняет дыры)',
+                    ha='center', va='center', fontsize=11,
+                    transform=axes[1, 2].transAxes,
+                    bbox=dict(boxstyle='round', facecolor='lightblue', alpha=0.5))
+    
+    plt.suptitle('Морфологические операции', fontsize=14, fontweight='bold')
+    plt.tight_layout()
+    
+    if save_path:
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+        print(f"[Segmentation] Результат сохранен: {save_path}")
+    
+    plt.show()
+
+
+# ============================================================================
+# БЛОК 6: Запуск (демонстрация)
+# ============================================================================
+
+def main():
+    # Путь к датасету
+    DATASET_PATH = 'dataset'
+    
+    if not os.path.exists(DATASET_PATH):
+        print(f"[!] Папка '{DATASET_PATH}' не найдена.")
+        return
+    
+    # Получаем список изображений
+    image_files = []
+    for ext in ['*.jpg', '*.png', '*.jpeg']:
+        image_files.extend(glob.glob(os.path.join(DATASET_PATH, '**', ext), recursive=True))
+    
+    if len(image_files) == 0:
+        print("[!] Изображения не найдены.")
+        return
+    
+    print(f"[Segmentation] Найдено изображений: {len(image_files)}")
+    
+    # Берем первое изображение для демонстрации
+    image_path = image_files[0]
+    image = cv2.imread(image_path)
+    
+    if image is None:
+        print(f"[!] Не удалось прочитать: {image_path}")
+        return
+    
+    print(f"\n[Segmentation] Обрабатываем: {image_path}")
+    
+    # 1. Визуализация всех методов
+    visualize_segmentation(image, save_path='segmentation_comparison.png')
+    
+    # 2. Показываем морфологические операции на примере метода Отсу
+    otsu_mask = threshold_otsu(image)
+    visualize_morphological_steps(otsu_mask, save_path='morphological_steps.png')
+    
+    # 3. Обрабатываем несколько изображений для сравнения
+    print("\n[Segmentation] Обрабатываем 5 случайных изображений...")
+    fig, axes = plt.subplots(5, 4, figsize=(16, 20))
+    
+    for i in range(min(5, len(image_files))):
+        img = cv2.imread(image_files[i])
+        if img is None:
+            continue
+        
+        img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        otsu = threshold_otsu(img)
+        kmeans = kmeans_segmentation(img, k=3)
+        combined = combined_segmentation(img, k=3)
+        
+        axes[i, 0].imshow(img_rgb)
+        axes[i, 0].set_title(f'Оригинал #{i+1}', fontsize=10)
+        axes[i, 0].axis('off')
+        
+        axes[i, 1].imshow(otsu, cmap='gray')
+        axes[i, 1].set_title('Отсу', fontsize=10)
+        axes[i, 1].axis('off')
+        
+        kmeans_rgb = cv2.cvtColor(kmeans, cv2.COLOR_BGR2RGB)
+        axes[i, 2].imshow(kmeans_rgb)
+        axes[i, 2].set_title('K-Means', fontsize=10)
+        axes[i, 2].axis('off')
+        
+        axes[i, 3].imshow(combined, cmap='gray')
+        axes[i, 3].set_title('Комбинированный', fontsize=10)
+        axes[i, 3].axis('off')
+    
+    plt.suptitle('Сравнение методов на разных изображениях', fontsize=14, fontweight='bold')
+    plt.tight_layout()
+    plt.savefig('segmentation_multiple.png', dpi=150, bbox_inches='tight')
+    plt.show()
+    
+    print("\n[Segmentation] Готово! Результаты сохранены.")
+
+
+if __name__ == '__main__':
+    import glob
+    main()
+	
+sift_matching.py
+"""
+SIFT/ORB — Сопоставление изображений и построение панорамы.
+Демонстрация: детекция ключевых точек, матчинг, RANSAC, сшивка панорамы.
+"""
+
+import os
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+from typing import Tuple, List
+
+
+# ============================================================================
+# БЛОК 1: Детекция ключевых точек и дескрипторов (отвечает Студент А)
+# ============================================================================
+
+def detect_sift(image: np.ndarray) -> Tuple[List[cv2.KeyPoint], np.ndarray]:
+    """
+    Детектирует ключевые точки и вычисляет SIFT-дескрипторы.
+    SIFT инвариантен к масштабу, повороту и освещению.
+    """
+    # Создаем SIFT детектор
+    sift = cv2.SIFT_create()
+    
+    # Переводим в оттенки серого (SIFT работает с grayscale)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    
+    # Детектируем ключевые точки и вычисляем дескрипторы
+    keypoints, descriptors = sift.detectAndCompute(gray, None)
+    
+    return keypoints, descriptors
+
+
+def detect_orb(image: np.ndarray, max_features: int = 1000) -> Tuple[List[cv2.KeyPoint], np.ndarray]:
+    """
+    Детектирует ключевые точки и вычисляет ORB-дескрипторы.
+    ORB — быстрый бесплатный аналог SIFT.
+    """
+    orb = cv2.ORB_create(nfeatures=max_features)
+    
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    
+    keypoints, descriptors = orb.detectAndCompute(gray, None)
+    
+    return keypoints, descriptors
+
+
+# ============================================================================
+# БЛОК 2: Матчинг дескрипторов (отвечает Студент Б)
+# ============================================================================
+
+def match_descriptors_bf(desc1: np.ndarray, desc2: np.ndarray, 
+                         use_sift: bool = True) -> List[cv2.DMatch]:
+    """
+    Сопоставление дескрипторов методом Brute-Force.
+    """
+    # Для SIFT используем L2 расстояние, для ORB — Hamming
+    if use_sift:
+        norm_type = cv2.NORM_L2
+    else:
+        norm_type = cv2.NORM_HAMMING
+    
+    bf = cv2.BFMatcher(norm_type, crossCheck=True)
+    matches = bf.match(desc1, desc2)
+    
+    # Сортируем по расстоянию (меньше = лучше)
+    matches = sorted(matches, key=lambda x: x.distance)
+    
+    return matches
+
+
+def match_descriptors_flann(desc1: np.ndarray, desc2: np.ndarray) -> List[cv2.DMatch]:
+    """
+    Сопоставление дескрипторов методом FLANN (быстрее для больших баз).
+    """
+    # Параметры для SIFT
+    FLANN_INDEX_KDTREE = 1
+    index_params = dict(algorithm=FLANN_INDEX_KDTREE, trees=5)
+    search_params = dict(checks=50)
+    
+    flann = cv2.FlannBasedMatcher(index_params, search_params)
+    matches = flann.knnMatch(desc1, desc2, k=2)
+    
+    # Применяем тест Лоу (Lowe's ratio test) для фильтрации
+    good_matches = []
+    for m, n in matches:
+        if m.distance < 0.75 * n.distance:
+            good_matches.append(m)
+    
+    return good_matches
+
+
+# ============================================================================
+# БЛОК 3: RANSAC и гомография (отвечает Студент А)
+# ============================================================================
+
+def find_homography_ransac(keypoints1: List[cv2.KeyPoint], 
+                           keypoints2: List[cv2.KeyPoint],
+                           matches: List[cv2.DMatch],
+                           ransac_threshold: float = 5.0) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Находит гомографию между двумя изображениями с помощью RANSAC.
+    RANSAC отфильтровывает ложные совпадения (выбросы).
+    """
+    if len(matches) < 4:
+        raise ValueError("Недостаточно совпадений для вычисления гомографии")
+    
+    # Извлекаем координаты точек
+    src_pts = np.float32([keypoints1[m.queryIdx].pt for m in matches]).reshape(-1, 1, 2)
+    dst_pts = np.float32([keypoints2[m.trainIdx].pt for m in matches]).reshape(-1, 1, 2)
+    
+    # Вычисляем гомографию с RANSAC
+    H, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, ransac_threshold)
+    
+    # Фильтруем совпадения по маске
+    inliers = [m for i, m in enumerate(matches) if mask[i]]
+    
+    return H, inliers
+
+
+# ============================================================================
+# БЛОК 4: Построение панорамы (отвечает Студент Б)
+# ============================================================================
+
+def stitch_panorama(image1: np.ndarray, image2: np.ndarray, 
+                    H: np.ndarray) -> np.ndarray:
+    """
+    Сшивает два изображения в панораму используя гомографию.
+    """
+    h1, w1 = image1.shape[:2]
+    h2, w2 = image2.shape[:2]
+    
+    # Вычисляем углы первого изображения после трансформации
+    corners1 = np.float32([[0, 0], [0, h1], [w1, h1], [w1, 0]]).reshape(-1, 1, 2)
+    corners2 = cv2.perspectiveTransform(corners1, H)
+    
+    # Находим границы результирующего изображения
+    corners = np.concatenate((corners2, np.float32([[0, 0], [0, h2], [w2, h2], [w2, 0]]).reshape(-1, 1, 2)))
+    [x_min, y_min] = np.int32(corners.min(axis=0).ravel() - 0.5)
+    [x_max, y_max] = np.int32(corners.max(axis=0).ravel() + 0.5)
+    
+    # Смещение для положительной области
+    t = [-x_min, -y_min]
+    H_t = np.array([[1, 0, t[0]], [0, 1, t[1]], [0, 0, 1]])
+    
+    # Трансформируем первое изображение
+    result = cv2.warpPerspective(image1, H_t @ H, (x_max - x_min, y_max - y_min))
+    
+    # Вставляем второе изображение
+    result[t[1]:t[1]+h2, t[0]:t[0]+w2] = image2
+    
+    return result
+
+
+# ============================================================================
+# БЛОК 5: Визуализация (совместная работа)
+# ============================================================================
+
+def visualize_keypoints(image: np.ndarray, keypoints: List[cv2.KeyPoint], 
+                        title: str = 'Keypoints', save_path: str = None):
+    """Визуализирует ключевые точки на изображении."""
+    img_with_kp = cv2.drawKeypoints(image, keypoints, None, 
+                                     flags=cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+    img_rgb = cv2.cvtColor(img_with_kp, cv2.COLOR_BGR2RGB)
+    
+    plt.figure(figsize=(10, 8))
+    plt.imshow(img_rgb)
+    plt.title(title, fontsize=14, fontweight='bold')
+    plt.axis('off')
+    
+    if save_path:
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    
+    plt.show()
+
+
+def visualize_matches(image1: np.ndarray, keypoints1: List[cv2.KeyPoint],
+                      image2: np.ndarray, keypoints2: List[cv2.KeyPoint],
+                      matches: List[cv2.DMatch], title: str = 'Matches',
+                      max_matches: int = 50, save_path: str = None):
+    """Визуализирует совпадения между двумя изображениями."""
+    # Берем только лучшие совпадения для наглядности
+    matches_to_draw = matches[:max_matches]
+    
+    img_matches = cv2.drawMatches(image1, keypoints1, image2, keypoints2,
+                                   matches_to_draw, None,
+                                   flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS)
+    img_rgb = cv2.cvtColor(img_matches, cv2.COLOR_BGR2RGB)
+    
+    plt.figure(figsize=(20, 8))
+    plt.imshow(img_rgb)
+    plt.title(f'{title} ({len(matches_to_draw)} matches)', fontsize=14, fontweight='bold')
+    plt.axis('off')
+    
+    if save_path:
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    
+    plt.show()
+
+
+def visualize_inliers(image1: np.ndarray, keypoints1: List[cv2.KeyPoint],
+                      image2: np.ndarray, keypoints2: List[cv2.KeyPoint],
+                      inliers: List[cv2.DMatch], title: str = 'Inliers after RANSAC',
+                      save_path: str = None):
+    """Визуализирует только inliers после RANSAC."""
+    img_matches = cv2.drawMatches(image1, keypoints1, image2, keypoints2,
+                                   inliers, None,
+                                   flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS,
+                                   matchColor=(0, 255, 0))
+    img_rgb = cv2.cvtColor(img_matches, cv2.COLOR_BGR2RGB)
+    
+    plt.figure(figsize=(20, 8))
+    plt.imshow(img_rgb)
+    plt.title(f'{title} ({len(inliers)} inliers)', fontsize=14, fontweight='bold')
+    plt.axis('off')
+    
+    if save_path:
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    
+    plt.show()
+
+
+# ============================================================================
+# БЛОК 6: Сравнение SIFT и ORB (отвечает Студент А)
+# ============================================================================
+
+def compare_sift_orb(image1: np.ndarray, image2: np.ndarray, save_path: str = None):
+    """Сравнивает результаты SIFT и ORB на одних и тех же изображениях."""
+    # SIFT
+    kp1_sift, desc1_sift = detect_sift(image1)
+    kp2_sift, desc2_sift = detect_sift(image2)
+    matches_sift = match_descriptors_bf(desc1_sift, desc2_sift, use_sift=True)
+    
+    # ORB
+    kp1_orb, desc1_orb = detect_orb(image1)
+    kp2_orb, desc2_orb = detect_orb(image2)
+    matches_orb = match_descriptors_bf(desc1_orb, desc2_orb, use_sift=False)
+    
+    # Визуализация
+    fig, axes = plt.subplots(2, 2, figsize=(20, 12))
+    
+    # SIFT keypoints
+    img1_sift = cv2.drawKeypoints(image1, kp1_sift, None, flags=cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+    axes[0, 0].imshow(cv2.cvtColor(img1_sift, cv2.COLOR_BGR2RGB))
+    axes[0, 0].set_title(f'SIFT: {len(kp1_sift)} keypoints', fontsize=12)
+    axes[0, 0].axis('off')
+    
+    # ORB keypoints
+    img1_orb = cv2.drawKeypoints(image1, kp1_orb, None, flags=cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+    axes[0, 1].imshow(cv2.cvtColor(img1_orb, cv2.COLOR_BGR2RGB))
+    axes[0, 1].set_title(f'ORB: {len(kp1_orb)} keypoints', fontsize=12)
+    axes[0, 1].axis('off')
+    
+    # SIFT matches
+    img_sift_matches = cv2.drawMatches(image1, kp1_sift, image2, kp2_sift,
+                                        matches_sift[:50], None,
+                                        flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS)
+    axes[1, 0].imshow(cv2.cvtColor(img_sift_matches, cv2.COLOR_BGR2RGB))
+    axes[1, 0].set_title(f'SIFT matches: {len(matches_sift)}', fontsize=12)
+    axes[1, 0].axis('off')
+    
+    # ORB matches
+    img_orb_matches = cv2.drawMatches(image1, kp1_orb, image2, kp2_orb,
+                                       matches_orb[:50], None,
+                                       flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS)
+    axes[1, 1].imshow(cv2.cvtColor(img_orb_matches, cv2.COLOR_BGR2RGB))
+    axes[1, 1].set_title(f'ORB matches: {len(matches_orb)}', fontsize=12)
+    axes[1, 1].axis('off')
+    
+    plt.suptitle('Сравнение SIFT и ORB', fontsize=16, fontweight='bold')
+    plt.tight_layout()
+    
+    if save_path:
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    
+    plt.show()
+    
+    return len(kp1_sift), len(kp1_orb), len(matches_sift), len(matches_orb)
+
+
+# ============================================================================
+# БЛОК 7: Запуск (демонстрация)
+# ============================================================================
+
+def main():
+    # Пути к двум изображениям для сопоставления
+    # Можно использовать два фото одного цветка из датасета
+    IMAGE1_PATH = 'sift_images/house1.jpg'
+    IMAGE2_PATH = 'sift_images/house2.jpg'
+    
+    # Проверяем, существуют ли файлы
+    if not os.path.exists(IMAGE1_PATH) or not os.path.exists(IMAGE2_PATH):
+        print(f"[!] Файлы {IMAGE1_PATH} и {IMAGE2_PATH} не найдены.")
+        print("[!] Скопируйте два изображения в папку sift_images/ с именами house1.jpg и house2.jpg")
+        print("[!] Или измените пути в коде.")
+        
+        # Если файлов нет, берем первые два из датасета
+        import glob
+        files = glob.glob('dataset/**/*.jpg', recursive=True)
+        if len(files) >= 2:
+            IMAGE1_PATH = files[0]
+            IMAGE2_PATH = files[1]
+            print(f"\n[!] Используем: {IMAGE1_PATH} и {IMAGE2_PATH}")
+        else:
+            return
+    
+    # Загружаем изображения
+    image1 = cv2.imread(IMAGE1_PATH)
+    image2 = cv2.imread(IMAGE2_PATH)
+    
+    if image1 is None or image2 is None:
+        print("[!] Не удалось загрузить изображения.")
+        return
+    
+    print(f"[SIFT] Изображение 1: {image1.shape}, {IMAGE1_PATH}")
+    print(f"[SIFT] Изображение 2: {image2.shape}, {IMAGE2_PATH}")
+    
+    # 1. Детекция SIFT
+    print("\n[SIFT] Детектируем ключевые точки...")
+    kp1, desc1 = detect_sift(image1)
+    kp2, desc2 = detect_sift(image2)
+    print(f"[SIFT] Найдено точек: img1={len(kp1)}, img2={len(kp2)}")
+    
+    # Визуализация ключевых точек
+    visualize_keypoints(image1, kp1, 'SIFT Keypoints - Image 1', 'sift_keypoints_img1.png')
+    
+    # 2. Матчинг
+    print("\n[SIFT] Сопоставление дескрипторов...")
+    matches = match_descriptors_bf(desc1, desc2, use_sift=True)
+    print(f"[SIFT] Найдено совпадений: {len(matches)}")
+    
+    # Визуализация совпадений
+    visualize_matches(image1, kp1, image2, kp2, matches, 'SIFT Matches (Brute-Force)',
+                     max_matches=50, save_path='sift_matches.png')
+    
+    # 3. RANSAC
+    print("\n[SIFT] Применяем RANSAC для фильтрации выбросов...")
+    try:
+        H, inliers = find_homography_ransac(kp1, kp2, matches)
+        print(f"[SIFT] Inliers после RANSAC: {len(inliers)} из {len(matches)}")
+        
+        # Визуализация inliers
+        visualize_inliers(image1, kp1, image2, kp2, inliers, 'Inliers after RANSAC',
+                         save_path='sift_inliers.png')
+        
+        # 4. Построение панорамы
+        print("\n[SIFT] Строим панораму...")
+        panorama = stitch_panorama(image1, image2, H)
+        panorama_rgb = cv2.cvtColor(panorama, cv2.COLOR_BGR2RGB)
+        
+        plt.figure(figsize=(15, 8))
+        plt.imshow(panorama_rgb)
+        plt.title('Panorama (SIFT + RANSAC)', fontsize=14, fontweight='bold')
+        plt.axis('off')
+        plt.savefig('panorama.png', dpi=150, bbox_inches='tight')
+        plt.show()
+        
+    except ValueError as e:
+        print(f"[!] Ошибка при вычислении гомографии: {e}")
+    
+    # 5. Сравнение SIFT и ORB
+    print("\n[SIFT] Сравниваем SIFT и ORB...")
+    kp1_s, kp1_o, matches_s, matches_o = compare_sift_orb(image1, image2, 'sift_vs_orb.png')
+    
+    print(f"\n[SIFT] Результаты сравнения:")
+    print(f"  SIFT: {kp1_s} keypoints, {matches_s} matches")
+    print(f"  ORB:  {kp1_o} keypoints, {matches_o} matches")
+    
+    print("\n[SIFT] Готово! Все результаты сохранены.")
+
+
+if __name__ == '__main__':
+    main()
+	
+Твоя задача написать отчёт по прикреплённому примеру. Так же следуй правилам написания естественного текста изложенные по этой ссылке https://ru.wikipedia.org/wiki/%D0%92%D0%B8%D0%BA%D0%B8%D0%BF%D0%B5%D0%B4%D0%B8%D1%8F:%D0%9F%D1%80%D0%B8%D0%B7%D0%BD%D0%B0%D0%BA%D0%B8_%D1%81%D0%B3%D0%B5%D0%BD%D0%B5%D1%80%D0%B8%D1%80%D0%BE%D0%B2%D0%B0%D0%BD%D0%BD%D0%BE%D1%81%D1%82%D0%B8_%D1%82%D0%B5%D0%BA%D1%81%D1%82%D0%B0
+Если нужно что-то сделать для отчёта - скажи. Если чего-то не знаешь так же скажи, спроси.
+
+Если нужно, чтобы мы выполнили какие-то команды, посмотрели результаты и вставили, то так и впиши в отчёте, мы потом заменим.
+Чёткой градации кто, что писал нет, так что распредели, чтобы звучало проводободно.
+В задании указан SURF, но мы его не брали, брать его не нужно.
+
+Датасет мы брали такой:
+102 Flower Category Database
+----------------------------------------------
+This set contains images of flowers belonging to 102 different categories. 
+The images were acquired by searching the web and taking pictures. There are a
+minimum of 40 images for each category.
+
+The images are contained in the file 102flowers.tgz and the image labels in
+imagelabels.mat.
+
+We provide 4 distance matrices. D_hsv, D_hog, D_siftint, D_siftbdy. These
+are the chi^2 distance matrices used in the publication below.
+
+The database was used in:
+
+Nilsback, M-E. and Zisserman, A. Automated flower classification over a large number of classes.
+Proceedings of the Indian Conference on Computer Vision, Graphics and Image Processing (2008) 
+http://www.robots.ox.ac.uk/~vgg/publications/papers/nilsback08.{pdf,ps.gz}.
+
+Datasplit
+------------------------------------------------
+The datasplits used in this paper are specified in setid.mat.
+
+The results in the paper are produced on a 103 category database. The two
+categories labeled Petunia have since been merged since they are the same.
+There is a training file (trnid), a validation file (valid)
+and a testfile (tstid). 
+
+Segmentation Images
+------------------------------------------------
+We provide the segmentations for the images in the file 102segmentations.tgz
+
+More details can be found in:
+
+Nilsback, M-E. and Zisserman, A. Delving into the whorl of flower segmenation.
+Proceedings of the British Machine Vision Conference (2007)
+http:www.robots.ox.ac.uk/~vgg/publications/papers/nilsback07.(pdf,ps.gz).
+.
+
+History
+-----------------------------------------------
+version 1.1 - Two petunia categories merged into one. 
